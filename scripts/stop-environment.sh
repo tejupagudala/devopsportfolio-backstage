@@ -5,7 +5,6 @@ set -euo pipefail
 REGION="us-east-1"
 CLUSTER="backstage-idp"
 ACCOUNT="270641251514"
-BACKUP="backstage-idp-restored-backup"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -19,18 +18,9 @@ if [[ "$CURRENT_ACCOUNT" != "$ACCOUNT" ]]; then
   exit 1
 fi
 
-echo "Checking RDS recovery snapshot..."
+echo "Checking latest recovery snapshot..."
 
-SNAPSHOT_STATUS="$(aws rds describe-db-snapshots \
-  --db-snapshot-identifier "$BACKUP" \
-  --region "$REGION" \
-  --query 'DBSnapshots[0].Status' \
-  --output text)"
-
-if [[ "$SNAPSHOT_STATUS" != "available" ]]; then
-  echo "ERROR: Recovery snapshot is not available."
-  exit 1
-fi
+BACKUP="$(RDS_SNAPSHOT_ID="" bash scripts/select-recovery-snapshot.sh)"
 
 echo "Recovery snapshot verified: $BACKUP"
 
@@ -49,32 +39,39 @@ aws eks update-kubeconfig \
   --region "$REGION" \
   --name "$CLUSTER"
 
-# Capture the current ALB hostname before removing Ingress.
-ALB_DNS="$(kubectl get ingress -n backstage \
-  -o jsonpath='{.items[0].status.loadBalancer.ingress[0].hostname}')"
+VPC_ID="$(terraform -chdir=infrastructure/environment output -raw vpc_id)"
 
-ALB_ARN=""
+echo "Checking load balancers in VPC: $VPC_ID"
 
-if [[ -n "$ALB_DNS" ]]; then
-  ALB_ARN="$(aws elbv2 describe-load-balancers \
-    --region "$REGION" \
-    --query "LoadBalancers[?DNSName=='${ALB_DNS}'].LoadBalancerArn" \
-    --output text)"
-fi
+ALB_ARNS="$(aws elbv2 describe-load-balancers \
+  --region "$REGION" \
+  --query "LoadBalancers[?VpcId=='${VPC_ID}'].LoadBalancerArn" \
+  --output text)"
 
 echo "Removing Backstage Ingress resources..."
 
 kubectl delete ingress --all \
   --namespace backstage \
-  --wait=true
+  --wait=true --timeout=10m
 
-# The controller must remove its AWS ALB before EKS is destroyed.
-if [[ -n "$ALB_ARN" && "$ALB_ARN" != "None" ]]; then
-  echo "Verifying AWS ALB deletion..."
+for ALB_ARN in $ALB_ARNS; do
+  if [[ "$ALB_ARN" != "None" ]]; then
+    echo "Waiting for load balancer deletion: $ALB_ARN"
 
-  aws elbv2 wait load-balancers-deleted \
-    --region "$REGION" \
-    --load-balancer-arns "$ALB_ARN"
+    aws elbv2 wait load-balancers-deleted \
+      --region "$REGION" \
+      --load-balancer-arns "$ALB_ARN"
+  fi
+done
+
+REMAINING="$(aws elbv2 describe-load-balancers \
+  --region "$REGION" \
+  --query "length(LoadBalancers[?VpcId=='${VPC_ID}'])" \
+  --output text)"
+
+if [[ "$REMAINING" != "0" ]]; then
+  echo "ERROR: Load balancers remain in the environment VPC."
+  exit 1
 fi
 
 echo "ALB cleanup completed."
@@ -92,6 +89,62 @@ terraform -chdir=infrastructure/environment destroy \
   -var="rds_final_snapshot_identifier=$FINAL_SNAPSHOT"
 
 echo "Terraform destroy command finished."
-echo "Verify the final snapshot is available before relying on it."
-echo "Existing recovery snapshot: $BACKUP"
-echo "New final snapshot: $FINAL_SNAPSHOT"
+
+echo "Waiting for final RDS snapshot..."
+
+aws rds wait db-snapshot-available \
+  --region "$REGION" \
+  --db-snapshot-identifier "$FINAL_SNAPSHOT"
+
+echo "Verifying final recovery snapshot..."
+
+aws rds describe-db-snapshots \
+  --region "$REGION" \
+  --db-snapshot-identifier "$FINAL_SNAPSHOT" \
+  --query 'DBSnapshots[0].{Snapshot:DBSnapshotIdentifier,Status:Status,Encrypted:Encrypted}' \
+  --output table
+
+LATEST="$(RDS_SNAPSHOT_ID="" bash scripts/select-recovery-snapshot.sh)"
+
+if [[ "$LATEST" != "$FINAL_SNAPSHOT" ]]; then
+  echo "ERROR: Latest recovery snapshot does not match final snapshot."
+  exit 1
+fi
+
+echo "Verifying infrastructure removal..."
+
+STATE_RESOURCES="$(terraform -chdir=infrastructure/environment state list)"
+
+if [[ -n "$STATE_RESOURCES" ]]; then
+  echo "ERROR: Terraform state still contains resources."
+  echo "$STATE_RESOURCES"
+  exit 1
+fi
+
+VPC_COUNT="$(aws ec2 describe-vpcs \
+  --region "$REGION" \
+  --filters "Name=vpc-id,Values=$VPC_ID" \
+  --query 'length(Vpcs)' \
+  --output text)"
+
+if [[ "$VPC_COUNT" != "0" ]]; then
+  echo "ERROR: Environment VPC still exists."
+  exit 1
+fi
+
+NAT_COUNT="$(aws ec2 describe-nat-gateways \
+  --region "$REGION" \
+  --filter "Name=vpc-id,Values=$VPC_ID" \
+  --query "length(NatGateways[?State!='deleted'])" \
+  --output text)"
+
+if [[ "$NAT_COUNT" != "0" ]]; then
+  echo "ERROR: NAT Gateway cleanup is incomplete."
+  exit 1
+fi
+
+echo "Infrastructure removal checks passed."
+
+echo "Shutdown completed."
+echo "Verified recovery snapshot: $FINAL_SNAPSHOT"
+echo "Previous recovery snapshot retained: $BACKUP"

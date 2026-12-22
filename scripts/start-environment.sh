@@ -12,9 +12,6 @@ DB_INSTANCE="backstage-idp-postgres"
 REPOSITORY="devopsportfolio-backstage"
 DOMAIN="idp.thedevopsportfolio.online"
 
-# Restore from a known-good snapshot.
-SNAPSHOT="${RDS_SNAPSHOT_ID:-backstage-idp-restored-backup}"
-
 for tool in aws terraform kubectl helm jq curl python3; do
   command -v "$tool" >/dev/null || {
     echo "Missing required tool: $tool"
@@ -30,17 +27,11 @@ CURRENT_ACCOUNT="$(aws sts get-caller-identity \
   exit 1
 }
 
-echo "Checking recovery snapshot..."
+echo "Selecting recovery snapshot..."
 
-STATUS="$(aws rds describe-db-snapshots \
-  --db-snapshot-identifier "$SNAPSHOT" \
-  --region "$REGION" \
-  --query 'DBSnapshots[0].Status' --output text)"
+SNAPSHOT="$(bash scripts/select-recovery-snapshot.sh)"
 
-[[ "$STATUS" == "available" ]] || {
-  echo "ERROR: Snapshot is not available."
-  exit 1
-}
+echo "Recovery snapshot verified: $SNAPSHOT"
 
 # This script is only for creating a fresh environment.
 if aws rds describe-db-instances \
