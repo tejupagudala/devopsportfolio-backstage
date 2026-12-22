@@ -6,14 +6,14 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 REGION="us-east-1"
-ACCOUNT="589077667712"
+ACCOUNT="270641251514"
 CLUSTER="backstage-idp"
 DB_INSTANCE="backstage-idp-postgres"
 REPOSITORY="devopsportfolio-backstage"
 DOMAIN="idp.thedevopsportfolio.online"
 
 # Restore from a known-good snapshot.
-SNAPSHOT="${RDS_SNAPSHOT_ID:-backstage-idp-backup-20261119-171722}"
+SNAPSHOT="${RDS_SNAPSHOT_ID:-backstage-idp-restored-backup}"
 
 for tool in aws terraform kubectl helm jq curl python3; do
   command -v "$tool" >/dev/null || {

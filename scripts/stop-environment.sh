@@ -4,8 +4,8 @@ set -euo pipefail
 
 REGION="us-east-1"
 CLUSTER="backstage-idp"
-ACCOUNT="589077667712"
-BACKUP="backstage-idp-backup-20261119-171722"
+ACCOUNT="270641251514"
+BACKUP="backstage-idp-restored-backup"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"

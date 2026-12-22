@@ -24,7 +24,7 @@ spec:
           value: "true"
 
         - name: ingress.certificateArn
-          value: "arn:aws:acm:us-east-1:589077667712:certificate/37ac6035-42d9-4efe-904a-197295ce0b81"
+          value: "arn:aws:acm:us-east-1:270641251514:certificate/d66b5c15-8f03-443a-84b5-fd57f6220da1"
 
         - name: ingress.allowedCidrs
           value: "75.210.13.252/32"

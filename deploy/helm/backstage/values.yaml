@@ -2,7 +2,7 @@
 replicaCount: 1
 
 image:
-  repository: 589077667712.dkr.ecr.us-east-1.amazonaws.com/devopsportfolio-backstage
+  repository: 270641251514.dkr.ecr.us-east-1.amazonaws.com/devopsportfolio-backstage
   tag: ""
   pullPolicy: IfNotPresent
 
