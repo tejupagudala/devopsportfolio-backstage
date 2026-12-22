@@ -14,6 +14,10 @@ jobs:
   build-and-test:
     runs-on: ubuntu-latest
 
+    outputs:
+      image_id: ${{ steps.save-image.outputs.image_id }}
+
+
     env:
       CI: "true"
       NODE_OPTIONS: "--max-old-space-size=6144"
@@ -48,6 +52,26 @@ jobs:
       - name: Build Docker image
         run: docker build -f packages/backend/Dockerfile -t backstage:ci .
 
+      - name: Save Docker image
+        id: save-image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          docker save -o "$RUNNER_TEMP/backstage-image.tar" backstage:ci
+
+          IMAGE_ID=$(docker image inspect backstage:ci --format '{{.Id}}')
+          echo "image_id=$IMAGE_ID" >> "$GITHUB_OUTPUT"
+          echo "Built image ID: $IMAGE_ID"
+
+      - name: Upload Docker image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: backstage-image
+          path: ${{ runner.temp }}/backstage-image.tar
+          retention-days: 3
+          if-no-files-found: error
+          overwrite: true
+
   
   publish-image:
     name: Publish Backstage to ECR
@@ -55,48 +79,55 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
 
+    env:
+      CI: "true"
+      NODE_OPTIONS: "--max-old-space-size=6144"
+
     permissions:
       contents: read
       id-token: write
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - name: Download Docker image
+        uses: actions/download-artifact@v4
         with:
-          node-version: "24"
+          name: backstage-image
+          path: ${{ runner.temp }}
 
-      - name: Enable Yarn
-        run: corepack enable
-
-      - name: Install dependencies
-        run: yarn install --immutable
-
-      - name: Build Backstage
+      - name: Load and verify Docker image
+        env:
+          EXPECTED_IMAGE_ID: ${{ needs.build-and-test.outputs.image_id }}
         run: |
-          yarn tsc
-          yarn build:backend
+          docker load -i "$RUNNER_TEMP/backstage-image.tar"
+
+          ACTUAL_IMAGE_ID=$(docker image inspect backstage:ci --format '{{.Id}}')
+
+          echo "Expected image ID: $EXPECTED_IMAGE_ID"
+          echo "Loaded image ID: $ACTUAL_IMAGE_ID"
+
+          if [ -z "$EXPECTED_IMAGE_ID" ] || [ "$EXPECTED_IMAGE_ID" != "$ACTUAL_IMAGE_ID" ]; then
+            echo "Image verification failed"
+            exit 1
+          fi
+
+          echo "Image verification successful"
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: arn:aws:iam::589077667712:role/backstage-github-ecr-publisher
+          role-to-assume: arn:aws:iam::270641251514:role/backstage-github-ecr-publisher
           aws-region: us-east-1
 
       - name: Log in to Amazon ECR
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      - name: Build and push image
+      - name: Tag and push image
         env:
           REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           REPOSITORY: devopsportfolio-backstage
           IMAGE_TAG: ${{ github.sha }}
         run: |
-          docker build \
-            -f packages/backend/Dockerfile \
-            -t "$REGISTRY/$REPOSITORY:$IMAGE_TAG" .
+          docker tag backstage:ci "$REGISTRY/$REPOSITORY:$IMAGE_TAG"
 
           docker push "$REGISTRY/$REPOSITORY:$IMAGE_TAG"

@@ -10,7 +10,7 @@ terraform {
   }
 
   backend "s3" {
-    bucket       = "petclinic-terraform-state-589077667712"
+    bucket       = "petclinic-terraform-state-270641251514"
     key          = "backstage/foundation.tfstate"
     region       = "us-east-1"
     encrypt      = true
