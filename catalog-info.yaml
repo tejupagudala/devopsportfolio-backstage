@@ -2,12 +2,19 @@ apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: devopsportfolio-backstage
-  description: An example of a Backstage application.
-  # Example for optional annotations
-  # annotations:
-  #   github.com/project-slug: backstage/backstage
-  #   backstage.io/techdocs-ref: dir:.
+  title: Developer Portal
+  description: Internal developer platform for service discovery, software ownership and self-service developer workflows.
+  annotations:
+    github.com/project-slug: tejupagudala/devopsportfolio-backstage
+  tags:
+    - backstage
+    - platform-engineering
+    - developer-experience
+  links:
+    - url: https://idp.thedevopsportfolio.online
+      title: Developer Portal
+      icon: dashboard
 spec:
   type: website
-  owner: john@example.com
+  owner: group:default/platform-engineering
   lifecycle: experimental
