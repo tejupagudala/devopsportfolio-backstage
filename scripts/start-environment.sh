@@ -60,12 +60,16 @@ terraform -chdir=infrastructure/environment validate
 PLAN_FILE="$(mktemp /tmp/backstage-plan.XXXXXX)"
 trap 'rm -f "$PLAN_FILE"' EXIT
 
+FINAL_SNAPSHOT="backstage-idp-final-$(date -u +%Y%m%d%H%M%S)"
+echo "Future final snapshot: $FINAL_SNAPSHOT"
+
 echo "Generating Terraform plan..."
 
 terraform -chdir=infrastructure/environment plan \
   -out="$PLAN_FILE" \
   -var="eks_public_access_cidrs=[\"$MY_IP/32\"]" \
-  -var="rds_restore_snapshot_identifier=$SNAPSHOT"
+  -var="rds_restore_snapshot_identifier=$SNAPSHOT" \
+  -var="rds_final_snapshot_identifier=$FINAL_SNAPSHOT"
 
 echo ""
 echo "Review the plan above."

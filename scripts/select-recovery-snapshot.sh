@@ -19,23 +19,45 @@ else
   SNAPSHOT="$(aws rds describe-db-snapshots \
     --region "$REGION" \
     --snapshot-type manual \
-    --query "sort_by(DBSnapshots[?starts_with(DBSnapshotIdentifier, 'backstage-idp-final-')], &SnapshotCreateTime)[-1].DBSnapshotIdentifier" \
-    --output text)"
+    --output json |
+    jq -r '
+      [.DBSnapshots[]
+        | select(
+            .DBInstanceIdentifier == "backstage-idp-postgres"
+            and (
+              (.DBSnapshotIdentifier | startswith("backstage-idp-final-"))
+              or
+              (.DBSnapshotIdentifier | startswith("backstage-idp-safety-"))
+            )
+          )
+      ]
+      | sort_by(.SnapshotCreateTime)
+      | last
+      | .DBSnapshotIdentifier // empty
+    ')"
 
-  if [[ -z "$SNAPSHOT" || "$SNAPSHOT" == "None" ]]; then
+  if [[ -z "$SNAPSHOT" ]]; then
     SNAPSHOT="$BACKUP"
   fi
 fi
 
-STATUS="$(aws rds describe-db-snapshots \
+aws rds describe-db-snapshots \
   --region "$REGION" \
   --db-snapshot-identifier "$SNAPSHOT" \
-  --query 'DBSnapshots[0].Status' \
-  --output text)"
-
-if [[ "$STATUS" != "available" ]]; then
-  echo "ERROR: Snapshot $SNAPSHOT is not available." >&2
-  exit 1
-fi
+  --output json |
+  jq -e --arg backup "$BACKUP" '
+    .DBSnapshots[0] |
+    .Status == "available"
+    and .Encrypted == true
+    and .SnapshotType == "manual"
+    and .Engine == "postgres"
+    and (
+      .DBInstanceIdentifier == "backstage-idp-postgres"
+      or .DBSnapshotIdentifier == $backup
+    )
+  ' >/dev/null || {
+    echo "ERROR: Snapshot $SNAPSHOT failed recovery validation." >&2
+    exit 1
+  }
 
 echo "$SNAPSHOT"
